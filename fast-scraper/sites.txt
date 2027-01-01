@@ -1,0 +1,3 @@
+# Web addresses to scrape when you leave the address box empty, one per line.
+# Lines starting with # are ignored. Example:
+# https://example.com

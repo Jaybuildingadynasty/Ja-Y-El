@@ -1,0 +1,76 @@
+name: Scrape and publish
+
+on:
+  workflow_dispatch:
+    inputs:
+      addresses:
+        description: Web addresses, separated by spaces (empty = use fast-scraper/sites.txt)
+        required: false
+        type: string
+      crawl:
+        description: Also follow links within each site
+        type: boolean
+        default: false
+      max_pages:
+        description: Most pages to scrape when following links
+        type: choice
+        options: ["25", "100", "300"]
+        default: "25"
+  # To scrape sites.txt every day at 12:17 UTC, remove the # from the next two lines.
+  # schedule:
+  #   - cron: "17 12 * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  scrape:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: fast-scraper
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - run: pip install -r requirements.txt
+      - name: Scrape
+        env:
+          ADDRESSES: ${{ inputs.addresses }}
+          CRAWL: ${{ inputs.crawl }}
+          MAX_PAGES: ${{ inputs.max_pages || '25' }}
+        run: |
+          list=sites.txt
+          if [ -n "${ADDRESSES//[[:space:]]/}" ]; then
+            list="$RUNNER_TEMP/addresses.txt"
+            printf '%s' "$ADDRESSES" | tr -s '[:space:],' '\n' > "$list"
+          fi
+          options=()
+          if [ "$CRAWL" = "true" ]; then options=(--crawl --max-pages "$MAX_PAGES"); fi
+          python scraper.py --file "$list" --per-site 4 -o "$RUNNER_TEMP/raw.json" "${options[@]}"
+      - name: Prepare the public page
+        run: python publish.py "$RUNNER_TEMP/raw.json" site
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: fast-scraper/site
+
+  publish:
+    needs: scrape
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v5
